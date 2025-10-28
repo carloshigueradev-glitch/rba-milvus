@@ -1,100 +1,192 @@
+import logging
+from typing import Any, Dict, Optional
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, ConfigDict
+from pymilvus import Collection
+from pymilvus.exceptions import MilvusException
+
 from rba_plus_system import vectorizer as v
 from rba_plus_system import milvus_connector as m
-from pymilvus import Collection
 
 # --- Lógica de Decisión (Basada en tu documento) ---
-UMBRAL_CONFIANZA = 0.5 # Este umbral es crucial. Define qué tan "lejos" puede estar
-                       # una transacción de un centroide seguro para seguir
-                       # considerándose normal.
+UMBRAL_CONFIANZA = 0.5
 
-def tomar_decision(hit):
-    """
-    Aplica la lógica de negocio RBA+ al resultado de Milvus.
-    """
+logger = logging.getLogger("rba_inference_api")
+logging.basicConfig(level=logging.INFO)
+
+app = FastAPI(
+    title="RBA+ Inference API",
+    description="API para procesar transacciones con el motor RBA+ respaldado por Milvus.",
+    version="1.0.0",
+)
+
+preprocessor = None
+collection: Optional[Collection] = None
+startup_error: Optional[Exception] = None
+
+
+class InferenceRequest(BaseModel):
+    account_hash: str = Field(..., alias="accountHash")
+    amount: float
+    currency: str
+    merchant_category: str
+    user_ip_country: str
+    time_of_day: str
+    device_type: str
+    billing_address_match: bool
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+
+class DecisionResponse(BaseModel):
+    account_hash: str = Field(..., alias="accountHash")
+    decision: str
+    distance: Optional[float] = None
+    centroid_type: Optional[str] = Field(None, alias="centroidType")
+    message: Optional[str] = None
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+def tomar_decision(hit) -> Dict[str, Optional[Any]]:
+    """Aplica la lógica de negocio RBA+ al resultado de Milvus."""
     if not hit:
-        print("  ADVERTENCIA: No se encontraron centroides para este cliente.")
-        return "DESAFIAR" # Si no hay historial, se desafía
+        logger.warning("No se encontraron centroides para este cliente.")
+        return {
+            "decision": "DESAFIAR",
+            "distance": None,
+            "centroidType": None,
+            "message": "No se encontraron centroides para este cliente.",
+        }
 
     distancia = hit.distance
-    tipo_centroide = hit.entity.get('type')
-    
-    print(f"  Centroide más cercano encontrado:")
-    print(f"    - ID (pk): {hit.id}")
-    print(f"    - Tipo:    {tipo_centroide}")
-    print(f"    - Distancia (L2): {distancia:.4f}")
+    tipo_centroide = hit.entity.get("type")
 
-    # Lógica de decisión
+    logger.info(
+        "Centroide mas cercano encontrado - id=%s tipo=%s distancia=%.4f",
+        hit.id,
+        tipo_centroide,
+        distancia,
+    )
+
     if tipo_centroide == "fraud_centroid":
-        # Se parece a un fraude conocido
-        print("  DECISIÓN: DESAFIAR (Patrón de fraude conocido)")
-        return "DESAFIAR"
-    
+        return {
+            "decision": "DESAFIAR",
+            "distance": distancia,
+            "centroidType": tipo_centroide,
+            "message": "Patron de fraude conocido.",
+        }
+
     if tipo_centroide == "safe_centroid":
         if distancia <= UMBRAL_CONFIANZA:
-            # Se parece a un comportamiento normal
-            print("  DECISIÓN: CONFIABLE (Comportamiento normal)")
-            return "CONFIABLE"
-        else:
-            # No se parece a nada normal (Anomalía)
-            print("  DECISIÓN: DESAFIAR (Anomalía, no coincide con patrones seguros)")
-            return "DESAFIAR"
-    
-    return "DESAFIAR" # Fallback
+            return {
+                "decision": "CONFIABLE",
+                "distance": distancia,
+                "centroidType": tipo_centroide,
+                "message": "Comportamiento normal.",
+            }
+        return {
+            "decision": "DESAFIAR",
+            "distance": distancia,
+            "centroidType": tipo_centroide,
+            "message": "Anomalia detectada, no coincide con patrones seguros.",
+        }
 
-def simular_transaccion(account_hash, tx_json):
-    """
-    Simula el flujo completo de inferencia para una transacción.
-    """
-    print(f"\n--- Simulando Inferencia para {account_hash} ---")
-    print(f"Transacción JSON: {tx_json}")
-    
-    # 1. Cargar el vectorizador (ya entrenado)
-    preprocessor = v.load_preprocessor()
+    return {
+        "decision": "DESAFIAR",
+        "distance": distancia,
+        "centroidType": tipo_centroide,
+        "message": "Tipo de centroide desconocido.",
+    }
 
-    # 2. Vectorizar la nueva transacción
+
+def process_transaction(account_hash: str, tx_json: Dict[str, Any]) -> Dict[str, Optional[Any]]:
+    """Ejecuta todo el flujo de inferencia para una transacción."""
+    if preprocessor is None or collection is None:
+        raise RuntimeError(
+            "Servicio no inicializado. Ejecuta 01_train_and_insert.py y reinicia la API."
+        )
+
     vector_v_new = v.vectorize_transaction(preprocessor, tx_json)
-    print(f"Vector (V_new) generado (dim={len(vector_v_new)}).")
+    logger.info("Vector generado para %s con dimension %d", account_hash, len(vector_v_new))
 
-    # 3. Conectar a Milvus y cargar la colección
-    # (En una API real, la conexión y la colección estarían vivas)
-    m.connect_to_milvus()
-    collection = Collection(name=m.COLLECTION_NAME)
-    collection.load() # Cargar datos en memoria para buscar
-    print("Colección de Milvus cargada en memoria.")
-
-    # 4. Buscar en Milvus
     hits = m.search_silueta(collection, vector_v_new, account_hash)
+    top_hit = None
+    if hits is not None and len(hits) > 0:
+        top_hit = hits[0]
 
-    # 5. Tomar decisión
-    decision = tomar_decision(hits[0] if hits else None)
-    print(f"--- Resultado final para {account_hash}: {decision} ---")
+    decision_data = tomar_decision(top_hit)
+    decision_data["accountHash"] = account_hash
+    return decision_data
 
-def main():
-    # --- Simulación 1: Transacción Normal para CLIENTE_A ---
-    # Se parece a un centroide seguro de CLIENTE_A
-    tx_normal = {
-        "amount": 110.0,
-        "currency": "USD",
-        "merchant_category": "electronics",
-        "user_ip_country": "US",
-        "time_of_day": "15:00:00",
-        "device_type": "mobile",
-        "billing_address_match": True
-    }
-    simular_transaccion("CLIENTE_A", tx_normal)
 
-    # --- Simulación 2: Transacción Anómala para CLIENTE_A ---
-    # Se parece a un centroide de fraude
-    tx_anomala = {
-        "amount": 2500.0,
-        "currency": "USD",
-        "merchant_category": "jewelry",
-        "user_ip_country": "MX", # Diferente
-        "time_of_day": "03:00:00", # Raro
-        "device_type": "tablet",
-        "billing_address_match": True
-    }
-    simular_transaccion("CLIENTE_A", tx_anomala)
+@app.on_event("startup")
+def startup_event() -> None:
+    """Inicializa vectorizador y conexión a Milvus una sola vez."""
+    global preprocessor, collection, startup_error
+    startup_error = None
+
+    try:
+        preprocessor = v.load_preprocessor()
+        logger.info("Preprocesador cargado correctamente.")
+    except FileNotFoundError as exc:
+        startup_error = exc
+        logger.error(
+            "No se encontró el preprocesador. Ejecuta 01_train_and_insert.py antes de iniciar la API."
+        )
+        return
+
+    try:
+        m.connect_to_milvus()
+        loaded_collection = Collection(name=m.COLLECTION_NAME)
+        loaded_collection.load()
+        collection = loaded_collection
+        logger.info("Colección %s cargada en memoria.", m.COLLECTION_NAME)
+    except MilvusException as exc:
+        startup_error = exc
+        logger.error("Error inicializando Milvus: %s", exc)
+    except Exception as exc:
+        startup_error = exc
+        logger.exception("Error inesperado inicializando la API")
+
+
+@app.get("/health", response_model=Dict[str, Optional[str]])
+def health() -> Dict[str, Optional[str]]:
+    status = "ready" if startup_error is None else "error"
+    error_message = None if startup_error is None else str(startup_error)
+    return {"status": status, "error": error_message}
+
+
+@app.post("/inference", response_model=DecisionResponse)
+def inference(request: InferenceRequest) -> DecisionResponse:
+    if startup_error is not None:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "API no inicializada: "
+                "ejecuta 01_train_and_insert.py y verifica la conexión a Milvus."
+            ),
+        )
+
+    account_hash = request.account_hash
+    tx_json = request.dict(exclude={"account_hash"})
+
+    try:
+        decision_data = process_transaction(account_hash, tx_json)
+        return DecisionResponse(**decision_data)
+    except MilvusException as exc:
+        logger.error("Error durante la consulta a Milvus: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Error consultando Milvus: {exc}")
+    except RuntimeError as exc:
+        logger.error("Servicio no inicializado: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Error inesperado procesando la transacción")
+        raise HTTPException(status_code=500, detail=str(exc))
+
 
 if __name__ == "__main__":
-    main()
+    import uvicorn
+
+    uvicorn.run("02_run_inference:app", host="0.0.0.0", port=8000)

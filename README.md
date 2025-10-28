@@ -6,7 +6,7 @@ El sistema funciona en dos fases:
 
 Entrenamiento (Batch): Un proceso (simulado en 01_train_and_insert.py) que toma transacciones históricas, las vectoriza, ejecuta K-Means para encontrar centroides ("siluetas") y las almacena en Milvus.
 
-Inferencia (Tiempo Real): Un script (simulado en 02_run_inference.py) que toma una nueva transacción, la vectoriza y la compara contra las "siluetas" de ese cliente en Milvus para tomar una decisión (CONFIABLE, DESAFIAR).
+Inferencia (Tiempo Real): Un servicio FastAPI (02_run_inference.py) que recibe transacciones vía HTTP, las vectoriza y las compara contra las "siluetas" de ese cliente en Milvus para tomar una decisión (CONFIABLE, DESAFIAR).
 
 Estructura del Proyecto
 
@@ -22,7 +22,7 @@ milvus_connector.py: Contiene funciones para conectarse a Milvus, crear coleccio
 
 01_train_and_insert.py: Script para simular el entrenamiento. Carga datos de ejemplo, entrena el vectorizador, crea la colección en Milvus e inserta los centroides de ejemplo.
 
-02_run_inference.py: Script para simular una consulta en tiempo real. Carga una transacción, la vectoriza y la usa para consultar Milvus.
+02_run_inference.py: Servicio FastAPI que expone un endpoint para procesar transacciones en tiempo real.
 
 Pasos de Instalación y Ejecución (Ubuntu)
 
@@ -63,11 +63,31 @@ sudo docker compose up -d
 # y guarda los centroides de ejemplo.
 python 01_train_and_insert.py
 
-# PASO 3: Ejecutar Inferencia en Tiempo Real
-# Este script simula una nueva transacción para "CLIENTE_A"
-# y la compara con los centroides en Milvus.
+# PASO 3: Iniciar la API de inferencia (FastAPI)
+# Arranca el servicio HTTP en http://localhost:8000
 python 02_run_inference.py
 
-# PASO 4 (Opcional): Bajar Milvus
+# También puedes usar uvicorn directamente:
+# uvicorn 02_run_inference:app --host 0.0.0.0 --port 8000
+
+# PASO 4: Consumir la API
+# Verificar estado
+curl http://localhost:8000/health
+
+# Enviar una transacción de ejemplo
+curl -X POST http://localhost:8000/inference \
+  -H "Content-Type: application/json" \
+  -d '{
+    "accountHash": "CLIENTE_A",
+    "amount": 112.0,
+    "currency": "USD",
+    "merchant_category": "electronics",
+    "user_ip_country": "US",
+    "time_of_day": "07:00:00",
+    "device_type": "mobile",
+    "billing_address_match": true
+  }'
+
+# PASO 5 (Opcional): Bajar Milvus
 # Cuando termines de trabajar, puedes detener los contenedores:
 sudo docker-compose down
