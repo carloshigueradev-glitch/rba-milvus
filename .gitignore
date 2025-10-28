@@ -1,2 +1,11 @@
 # Ignorar la carpeta 'volumes' y todo su contenido
 volumes/
+
+# Ignorar cachés de Python
+__pycache__/
+*.py[cod]
+
+# Ignorar archivos temporales o de entorno
+.env
+*.log
+*.tmp
