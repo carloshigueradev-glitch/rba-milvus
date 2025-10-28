@@ -29,16 +29,26 @@ def get_sample_centroides():
     """
     
     # Vectores de ejemplo (dim=12)
-    centroide_a_safe_1 = [0.2, 0.5, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
-    centroide_a_safe_2 = [0.3, 0.2, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-    centroide_a_fraud_1 = [0.1, 0.9, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0]
-    centroide_b_safe_1 = [0.2, 0.1, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+
+    data = get_sample_data()
+    preprocessor = v.load_preprocessor()
+
+    # 2. Vectorizar la nueva transacción
+    centroide_a_safe_1 = v.vectorize_transaction(preprocessor, data[0])
+    centroide_a_safe_2 = v.vectorize_transaction(preprocessor, data[1])
+    centroide_a_fraud_1 = v.vectorize_transaction(preprocessor, data[2])
+    centroide_b_safe_1 = v.vectorize_transaction(preprocessor, data[3])
+
+    #centroide_a_safe_1 = [0.09497487, 0.45894263, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]  
+    #centroide_a_safe_2 = [0.3, 0.2, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    #centroide_a_fraud_1 = [0.1, 0.9, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0]
+    #centroide_b_safe_1 = [0.2, 0.1, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
 
     return [
-        {"cluster_pk": 5, "accountHash": "CLIENTE_A", "type": "safe_centroid", "vector": centroide_a_safe_1},
-        {"cluster_pk": 6, "accountHash": "CLIENTE_A", "type": "safe_centroid", "vector": centroide_a_safe_2},
-        {"cluster_pk": 7, "accountHash": "CLIENTE_A", "type": "fraud_centroid", "vector": centroide_a_fraud_1},
-        {"cluster_pk": 8, "accountHash": "CLIENTE_B", "type": "safe_centroid", "vector": centroide_b_safe_1}
+        {"cluster_pk": 1, "accountHash": "CLIENTE_A", "type": "safe_centroid", "vector": centroide_a_safe_1},
+        {"cluster_pk": 2, "accountHash": "CLIENTE_A", "type": "safe_centroid", "vector": centroide_a_safe_2},
+        {"cluster_pk": 3, "accountHash": "CLIENTE_A", "type": "fraud_centroid", "vector": centroide_a_fraud_1},
+        {"cluster_pk": 4, "accountHash": "CLIENTE_B", "type": "safe_centroid", "vector": centroide_b_safe_1}
     ]
 
 def main():
