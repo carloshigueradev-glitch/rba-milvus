@@ -1,4 +1,5 @@
 import logging
+from time import perf_counter
 from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException
@@ -6,7 +7,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from pymilvus import Collection
 from pymilvus.exceptions import MilvusException
 
-from rba_plus_system import vectorizer as v
+from rba_plus_system import processor_transaction as v
 from rba_plus_system import milvus_connector as m
 
 # --- Lógica de Decisión (Basada en tu documento) ---
@@ -21,9 +22,22 @@ app = FastAPI(
     version="1.0.0",
 )
 
-preprocessor = None
 collection: Optional[Collection] = None
 startup_error: Optional[Exception] = None
+
+
+@app.middleware("http")
+async def log_request_duration(request, call_next):
+    start_time = perf_counter()
+    response = await call_next(request)
+    duration = perf_counter() - start_time
+    logger.info(
+        "Solicitud %s %s completada en %.4f segundos",
+        request.method,
+        request.url.path,
+        duration,
+    )
+    return response
 
 
 class InferenceRequest(BaseModel):
@@ -103,12 +117,10 @@ def tomar_decision(hit) -> Dict[str, Optional[Any]]:
 
 def process_transaction(account_hash: str, tx_json: Dict[str, Any]) -> Dict[str, Optional[Any]]:
     """Ejecuta todo el flujo de inferencia para una transacción."""
-    if preprocessor is None or collection is None:
-        raise RuntimeError(
-            "Servicio no inicializado. Ejecuta 01_train_and_insert.py y reinicia la API."
-        )
+    if collection is None:
+        raise RuntimeError("Servicio no inicializado. Ejecuta 01_train_and_insert.py y reinicia la API.")
 
-    vector_v_new = v.vectorize_transaction(preprocessor, tx_json)
+    vector_v_new = v.vectorize_transaction(tx_json)
     logger.info("Vector generado para %s con dimension %d", account_hash, len(vector_v_new))
 
     hits = m.search_silueta(collection, vector_v_new, account_hash)
@@ -124,18 +136,8 @@ def process_transaction(account_hash: str, tx_json: Dict[str, Any]) -> Dict[str,
 @app.on_event("startup")
 def startup_event() -> None:
     """Inicializa vectorizador y conexión a Milvus una sola vez."""
-    global preprocessor, collection, startup_error
+    global collection, startup_error
     startup_error = None
-
-    try:
-        preprocessor = v.load_preprocessor()
-        logger.info("Preprocesador cargado correctamente.")
-    except FileNotFoundError as exc:
-        startup_error = exc
-        logger.error(
-            "No se encontró el preprocesador. Ejecuta 01_train_and_insert.py antes de iniciar la API."
-        )
-        return
 
     try:
         m.connect_to_milvus()

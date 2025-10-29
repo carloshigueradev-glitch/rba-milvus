@@ -1,7 +1,6 @@
-pandas
-scikit-learn
 pymilvus
-joblib
 fastapi
 uvicorn
 pydantic
+google-genai
+python-dotenv

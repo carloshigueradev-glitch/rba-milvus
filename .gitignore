@@ -5,6 +5,8 @@ volumes/
 __pycache__/
 *.py[cod]
 
+.venv/
+
 # Ignorar archivos temporales o de entorno
 .env
 *.log

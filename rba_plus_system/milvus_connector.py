@@ -6,7 +6,7 @@ from pymilvus import (
 # --- Constantes de Conexión y Colección ---
 HOST = "localhost"
 PORT = "19530"
-COLLECTION_NAME = "rba_siluetas"
+COLLECTION_NAME = "rba_siluetas_embeddings"
 VECTOR_FIELD = "vector"
 
 def connect_to_milvus():

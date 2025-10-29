@@ -1,5 +1,4 @@
-import pandas as pd
-from rba_plus_system import vectorizer as v
+from rba_plus_system import processor_transaction as v
 from rba_plus_system import milvus_connector as m
 
 def get_sample_data():
@@ -13,36 +12,13 @@ def get_sample_data():
     ]
 
 def get_sample_centroides():
-    """
-    Simula la salida de tu proceso K-Means.
-    NOTA: La dimensión (11) DEBE coincidir con la salida del vectorizador.
-    
-    Dimensiones (basado en get_sample_data):
-    - num (2): amount, time_of_day
-    - cat (8):
-        - merchant_category: 'electronics', 'food', 'jewelry' (3)
-        - user_ip_country: 'US', 'MX', 'CA' (3)
-        - device_type: 'mobile', 'desktop', 'tablet' (3)
-    - bool (1): billing_address_match
-    TOTAL: 2 + 3 + 3 + 3 + 1 = 12 dimensiones
-    (Corrijo mi cálculo anterior. Es 12)
-    """
-    
-    # Vectores de ejemplo (dim=12)
-
+    """Simula la salida de tu proceso K-Means."""
     data = get_sample_data()
-    preprocessor = v.load_preprocessor()
 
-    # 2. Vectorizar la nueva transacción
-    centroide_a_safe_1 = v.vectorize_transaction(preprocessor, data[0])
-    centroide_a_safe_2 = v.vectorize_transaction(preprocessor, data[1])
-    centroide_a_fraud_1 = v.vectorize_transaction(preprocessor, data[2])
-    centroide_b_safe_1 = v.vectorize_transaction(preprocessor, data[3])
-
-    #centroide_a_safe_1 = [0.09497487, 0.45894263, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]  
-    #centroide_a_safe_2 = [0.3, 0.2, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
-    #centroide_a_fraud_1 = [0.1, 0.9, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0]
-    #centroide_b_safe_1 = [0.2, 0.1, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    centroide_a_safe_1 = v.vectorize_transaction(data[0])
+    centroide_a_safe_2 = v.vectorize_transaction(data[1])
+    centroide_a_fraud_1 = v.vectorize_transaction(data[2])
+    centroide_b_safe_1 = v.vectorize_transaction(data[3])
 
     return [
         {"cluster_pk": 1, "accountHash": "CLIENTE_A", "type": "safe_centroid", "vector": centroide_a_safe_1},
@@ -54,19 +30,13 @@ def get_sample_centroides():
 def main():
     print("--- Iniciando Proceso Batch de Entrenamiento y Carga ---")
     
-    # 1. Preparar datos y entrenar vectorizador
-    print("\n[Paso 1: Entrenando vectorizador]")
-    sample_data = get_sample_data()
-    df_sample = pd.DataFrame(sample_data)
-    
-    # Entrena y guarda el preprocesador
-    preprocessor, vector_dim = v.fit_preprocessor(df_sample)
-    
-    # Validación de dimensión (muy importante)
-    expected_dim = 12 # Como calculamos arriba
-    if vector_dim != expected_dim:
-        raise ValueError(f"Error: Dimensión esperada {expected_dim} pero el"
-                         f" vectorizador generó {vector_dim}. Revisa las categorías.")
+    print("\n[Paso 1: Generando embeddings base]")
+    centroides = get_sample_centroides()
+    if not centroides:
+        raise RuntimeError("No se generaron centroides de ejemplo.")
+
+    vector_dim = len(centroides[0]["vector"])
+    print(f"Dimensión de embedding detectada: {vector_dim}")
     
     # 2. Conectar a Milvus y crear colección
     print("\n[Paso 2: Configurando Milvus]")
@@ -75,7 +45,6 @@ def main():
 
     # 3. Simular K-Means e insertar centroides
     print("\n[Paso 3: Insertando Siluetas (Centroides)]")
-    centroides = get_sample_centroides()
     
     # Validar que los vectores de ejemplo tengan la dimensión correcta
     for c in centroides:
