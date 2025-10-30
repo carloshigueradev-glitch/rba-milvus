@@ -2,7 +2,7 @@ import json
 import pandas as pd
 from typing import Dict, List, Sequence
 
-from rba_plus_system.vectorizer.transform import TransactionVectorizer
+from rba_plus_system.vectorizer.transaction_vectorizer import TransactionVectorizer
 
 SCHEMA_PATH = "training_schema.json"
 
@@ -10,13 +10,10 @@ SCHEMA_PATH = "training_schema.json"
 def generate_schema(training_data: Sequence[Dict]) -> List[List[float]]:
   
     df_train = pd.DataFrame(training_data)
-    
     # Crear vectorizador
     vectorizer = TransactionVectorizer()
-    
     # Entrenar
     vectorizer.fit(df_train)
-
     # Guardar esquema
     vectorizer.save_schema(SCHEMA_PATH)
     
