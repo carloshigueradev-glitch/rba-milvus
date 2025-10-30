@@ -21,11 +21,17 @@ def generate_schema(training_data: Sequence[Dict]) -> List[List[float]]:
     vectorizer.save_schema(SCHEMA_PATH)
     
 
-def vectorize_transaction(transaction: Dict) -> List[float]:
-    df_new = pd.DataFrame([transaction])
-    # Cargar vectorizador con esquema guardado
+def vectorize_transactions(transactions: Sequence[Dict]) -> List[List[float]]:
+    """Vectoriza una lista de transacciones en batch (eficiente)."""
+    df = pd.DataFrame(transactions)
     vectorizer = TransactionVectorizer.load_schema(SCHEMA_PATH)
-    
-    # Transformar
+    X, feature_names = vectorizer.transform(df)
+    return X.tolist()
+
+
+def vectorize_transaction(transaction: Dict) -> List[float]:
+    """Vectoriza una sola transacción."""
+    df_new = pd.DataFrame([transaction])
+    vectorizer = TransactionVectorizer.load_schema(SCHEMA_PATH)
     X_new, feature_names = vectorizer.transform(df_new)
     return X_new[0].tolist()

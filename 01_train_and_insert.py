@@ -14,18 +14,20 @@ def get_sample_centroides():
     """Procesa datos de entrenamiento y genera vectores usando TransactionVectorizer."""
     training_data = load_training_data()
     v.generate_schema(training_data)
-        
+    
+    # Transformar datos a vectores
+    vectors = v.vectorize_transactions(training_data)
+    
     # Crear centroides a partir de los vectores generados
     centroides = []
-    i = 1
-    for tx_data in training_data:
-        i += 1
+    for i, vector in enumerate(vectors):
+        tx_data = training_data[i]
         # Generar con ambos formatos para compatibilidad
         centroides.append({
             "server_tx_id": i + 1,  
             "account_hash": tx_data.get('account_hash', 'UNKNOWN'),  
             "type": tx_data.get('type', 'safe_centroid'), 
-            "vector":  v.vectorize_transaction(tx_data)
+            "vector": vector.tolist() if hasattr(vector, 'tolist') else list(vector)
         })
     
     return centroides
@@ -59,8 +61,7 @@ def main():
     
     # Cargar la colección en memoria y verificar
     collection.load()
-    print(f"\nVerificando inserción: {collection.num_entities} entidades en la colección")
-    
+
     print("\n--- Proceso Batch completado exitosamente ---")
 
 if __name__ == "__main__":

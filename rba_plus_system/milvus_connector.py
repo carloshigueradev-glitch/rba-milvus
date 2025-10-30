@@ -89,7 +89,7 @@ def insert_centroides(collection, centroides_data_list):
         [c[VECTOR_FIELD] for c in centroides_data_list]
     ]
 
-    print(f"Insertando/Actualizando {len(centroides_data_list)} centroides...")
+    print(f"Insertando/Actualizando {len(centroides_data_list)} vectores...")
     
     # Usamos Upsert: si el cluster_pk ya existe, lo actualiza.
     # Si no, lo inserta. Perfecto para actualizar siluetas.
