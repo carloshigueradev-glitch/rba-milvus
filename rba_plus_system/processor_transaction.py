@@ -1,25 +1,31 @@
 import json
-from typing import Dict, Iterable, List, Sequence
+import pandas as pd
+from typing import Dict, List, Sequence
 
-from rba_plus_system.vectorizer import model as embedding_model
+from rba_plus_system.vectorizer.transform import TransactionVectorizer
 
-
-def _to_json_string(transaction: Dict) -> str:
-    try:
-        return json.dumps(transaction, ensure_ascii=False, sort_keys=True)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("No se pudo serializar la transacción a JSON.") from exc
+SCHEMA_PATH = "training_schema.json"
 
 
-def _to_json_strings(transactions: Sequence[Dict]) -> List[str]:
-    return [_to_json_string(transaction) for transaction in transactions]
+def generate_schema(training_data: Sequence[Dict]) -> List[List[float]]:
+  
+    df_train = pd.DataFrame(training_data)
+    
+    # Crear vectorizador
+    vectorizer = TransactionVectorizer()
+    
+    # Entrenar
+    vectorizer.fit(df_train)
 
+    # Guardar esquema
+    vectorizer.save_schema(SCHEMA_PATH)
+    
 
 def vectorize_transaction(transaction: Dict) -> List[float]:
-    payload = _to_json_string(transaction)
-    return embedding_model.vectorizer_transaction(payload)
-
-
-def vectorize_transactions(transactions: Iterable[Dict]) -> List[List[float]]:
-    payloads = _to_json_strings(list(transactions))
-    return [embedding_model.vectorizer_transaction(payload) for payload in payloads]
+    df_new = pd.DataFrame([transaction])
+    # Cargar vectorizador con esquema guardado
+    vectorizer = TransactionVectorizer.load_schema(SCHEMA_PATH)
+    
+    # Transformar
+    X_new, feature_names = vectorizer.transform(df_new)
+    return X_new[0].tolist()

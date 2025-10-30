@@ -6,7 +6,7 @@ from pymilvus import (
 # --- Constantes de Conexión y Colección ---
 HOST = "localhost"
 PORT = "19530"
-COLLECTION_NAME = "rba_siluetas_embeddings"
+COLLECTION_NAME = "rba_siluetas_transactions"
 VECTOR_FIELD = "vector"
 
 def connect_to_milvus():
@@ -83,8 +83,8 @@ def insert_centroides(collection, centroides_data_list):
 
     # Preparar los datos por columnas
     data = [
-        [c["cluster_pk"] for c in centroides_data_list],
-        [c["accountHash"] for c in centroides_data_list],
+        [c["server_tx_id"] for c in centroides_data_list],
+        [c["account_hash"] for c in centroides_data_list],
         [c["type"] for c in centroides_data_list],
         [c[VECTOR_FIELD] for c in centroides_data_list]
     ]
@@ -95,7 +95,6 @@ def insert_centroides(collection, centroides_data_list):
     # Si no, lo inserta. Perfecto para actualizar siluetas.
     mr = collection.upsert(data)
     
-    print(f"Upsert completado. Claves primarias afectadas: {mr.primary_keys}")
     return mr
 
 def search_silueta(collection, vector, account_hash, k=1):

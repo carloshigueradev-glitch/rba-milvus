@@ -1,6 +1,6 @@
 import logging
 from time import perf_counter
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Union
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
@@ -42,13 +42,29 @@ async def log_request_duration(request, call_next):
 
 class InferenceRequest(BaseModel):
     account_hash: str = Field(..., alias="accountHash")
-    amount: float
-    currency: str
-    merchant_category: str
-    user_ip_country: str
-    time_of_day: str
-    device_type: str
-    billing_address_match: bool
+    manager: Optional[str] = None
+    merchant: Optional[str] = None
+    acquirer_bin: Optional[Union[int, str]] = None
+    merchant_mcc: Optional[float] = None
+    server_tx_id: Optional[str] = Field(None, alias="serverTxId")
+    date: Optional[str] = None
+    account_brand: Optional[str] = None
+    account_bin: Optional[Union[int, str]] = None
+    protocol_version: Optional[str] = None
+    device_channel: Optional[str] = None
+    amount: Optional[float] = None
+    authentication_status: Optional[str] = None
+    eci: Optional[str] = None
+    browser_ip: Optional[str] = None
+    browser_java_enabled: Optional[bool] = None
+    browser_language: Optional[str] = None
+    browser_screen_height: Optional[float] = None
+    browser_screen_width: Optional[float] = None
+    browser_tz: Optional[float] = None
+    browser_user_agent: Optional[str] = None
+    browser_javascript_enabled: Optional[bool] = None
+    merchant_country_alfa3: Optional[str] = None
+    currency_alfa3_code: Optional[str] = None
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
 
@@ -172,7 +188,7 @@ def inference(request: InferenceRequest) -> DecisionResponse:
         )
 
     account_hash = request.account_hash
-    tx_json = request.dict(exclude={"account_hash"})
+    tx_json = request.model_dump(by_alias=False)
 
     try:
         decision_data = process_transaction(account_hash, tx_json)
