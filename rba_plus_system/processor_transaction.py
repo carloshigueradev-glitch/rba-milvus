@@ -2,7 +2,7 @@ import json
 import pandas as pd
 from typing import Dict, List, Sequence
 
-from rba_plus_system.vectorizer.transaction_vectorizer import TransactionVectorizer
+from rba_vectorizer import TransactionVectorizer
 
 SCHEMA_PATH = "training_schema.json"
 
