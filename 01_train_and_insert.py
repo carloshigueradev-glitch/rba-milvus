@@ -1,6 +1,9 @@
 import json
+import pandas as pd
 from rba_plus_system import processor_transaction as v
 from rba_plus_system import milvus_connector as m
+
+from rba_plus_system import processor_transaction as v
 
 def load_training_data():
     """Carga datos de entrenamiento desde train_data.json."""

@@ -4,6 +4,3 @@ uvicorn
 pydantic
 google-genai
 python-dotenv
-numpy
-pandas
--e ../rba-vectorizer
