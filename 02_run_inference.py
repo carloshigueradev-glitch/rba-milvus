@@ -9,9 +9,13 @@ from pymilvus.exceptions import MilvusException
 
 from rba_plus_system import processor_transaction as v
 from rba_plus_system import milvus_connector as m
+from rba_plus_system.threshold_manager import ThresholdManager
 
-# --- Lógica de Decisión (Basada en tu documento) ---
-UMBRAL_CONFIANZA = 0.5
+# --- Configuración de Umbrales Adaptativos ---
+# Si False, usa umbrales globales fijos (anterior UMBRAL_CONFIANZA=0.5)
+# Si True, usa umbrales adaptativos por account_hash basados en entrenamiento
+USE_ADAPTIVE_THRESHOLDS = True
+UMBRAL_CONFIANZA_GLOBAL = 0.5  # Fallback si no hay umbrales adaptativos
 
 logger = logging.getLogger("rba_inference_api")
 logging.basicConfig(level=logging.INFO)
@@ -23,6 +27,7 @@ app = FastAPI(
 )
 
 collection: Optional[Collection] = None
+threshold_manager: Optional[ThresholdManager] = None
 startup_error: Optional[Exception] = None
 
 
@@ -79,8 +84,12 @@ class DecisionResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
-def tomar_decision(hit) -> Dict[str, Optional[Any]]:
-    """Aplica la lógica de negocio RBA+ al resultado de Milvus."""
+def tomar_decision(hit, account_hash: str, threshold_manager: Optional[ThresholdManager] = None) -> Dict[str, Optional[Any]]:
+    """
+    Aplica la lógica de negocio RBA+ al resultado de Milvus.
+    
+    Usa umbrales adaptativos si están disponibles, fallback a umbral global.
+    """
     if not hit:
         logger.warning("No se encontraron centroides para este cliente.")
         return {
@@ -100,16 +109,35 @@ def tomar_decision(hit) -> Dict[str, Optional[Any]]:
         distancia,
     )
 
+    # Si usa umbrales adaptativos y hay ThresholdManager
+    if USE_ADAPTIVE_THRESHOLDS and threshold_manager:
+        result = threshold_manager.decide_with_adaptive_thresholds(
+            distance=distancia,
+            account_hash=account_hash,
+            centroid_type=tipo_centroide
+        )
+        
+        return {
+            "decision": result["decision"],
+            "distance": distancia,
+            "centroidType": tipo_centroide,
+            "message": result["message"],
+            "evaluation": result["evaluation"]  # Información extra para debugging
+        }
+    
+    # Fallback: umbrales globales fijos (comportamiento anterior)
+    logger.warning("No hay umbrales adaptativos, usando umbral global fijo")
+    
     if tipo_centroide == "fraud_centroid":
         return {
             "decision": "DESAFIAR",
             "distance": distancia,
             "centroidType": tipo_centroide,
-            "message": "Patron de fraude conocido.",
+            "message": "Patrón de fraude conocido.",
         }
 
     if tipo_centroide == "safe_centroid":
-        if distancia <= UMBRAL_CONFIANZA:
+        if distancia <= UMBRAL_CONFIANZA_GLOBAL:
             return {
                 "decision": "CONFIABLE",
                 "distance": distancia,
@@ -120,18 +148,18 @@ def tomar_decision(hit) -> Dict[str, Optional[Any]]:
             "decision": "DESAFIAR",
             "distance": distancia,
             "centroidType": tipo_centroide,
-            "message": "Anomalia detectada, no coincide con patrones seguros.",
+            "message": "Anomalía detectada, no coincide con patrones seguros.",
         }
 
     return {
         "decision": "DESAFIAR",
         "distance": distancia,
         "centroidType": tipo_centroide,
-        "message": "Tipo de centroide desconocido.",
+        "message": f"Tipo de centroide desconocido: {tipo_centroide}.",
     }
 
 
-def process_transaction(account_hash: str, tx_json: Dict[str, Any]) -> Dict[str, Optional[Any]]:
+def process_transaction(account_hash: str, tx_json: Dict[str, Any], threshold_manager: Optional[ThresholdManager] = None) -> Dict[str, Optional[Any]]:
     """Ejecuta todo el flujo de inferencia para una transacción."""
     if collection is None:
         raise RuntimeError("Servicio no inicializado. Ejecuta 01_train_and_insert.py y reinicia la API.")
@@ -144,23 +172,32 @@ def process_transaction(account_hash: str, tx_json: Dict[str, Any]) -> Dict[str,
     if hits is not None and len(hits) > 0:
         top_hit = hits[0]
 
-    decision_data = tomar_decision(top_hit)
+    decision_data = tomar_decision(top_hit, account_hash=account_hash, threshold_manager=threshold_manager)
     decision_data["accountHash"] = account_hash
     return decision_data
 
 
 @app.on_event("startup")
 def startup_event() -> None:
-    """Inicializa vectorizador y conexión a Milvus una sola vez."""
-    global collection, startup_error
+    """Inicializa vectorizador, ThresholdManager y conexión a Milvus."""
+    global collection, threshold_manager, startup_error
     startup_error = None
 
     try:
+        # Conectar a Milvus
         m.connect_to_milvus()
         loaded_collection = Collection(name=m.COLLECTION_NAME)
         loaded_collection.load()
         collection = loaded_collection
         logger.info("Colección %s cargada en memoria.", m.COLLECTION_NAME)
+        
+        # Cargar umbrales adaptativos si están disponibles
+        if USE_ADAPTIVE_THRESHOLDS:
+            threshold_manager = ThresholdManager()
+            logger.info("ThresholdManager inicializado con umbrales adaptativos.")
+        else:
+            logger.info("Umbrales adaptativos desactivados, usando umbral global.")
+            
     except MilvusException as exc:
         startup_error = exc
         logger.error("Error inicializando Milvus: %s", exc)
@@ -183,7 +220,7 @@ def inference(request: InferenceRequest) -> DecisionResponse:
             status_code=500,
             detail=(
                 "API no inicializada: "
-                "ejecuta 01_train_and_insert.py y verifica la conexión a Milvus."
+                "ejecuta 01_train_and_insert_v2.py y verifica la conexión a Milvus."
             ),
         )
 
@@ -191,7 +228,7 @@ def inference(request: InferenceRequest) -> DecisionResponse:
     tx_json = request.model_dump(by_alias=False)
 
     try:
-        decision_data = process_transaction(account_hash, tx_json)
+        decision_data = process_transaction(account_hash, tx_json, threshold_manager=threshold_manager)
         return DecisionResponse(**decision_data)
     except MilvusException as exc:
         logger.error("Error durante la consulta a Milvus: %s", exc)

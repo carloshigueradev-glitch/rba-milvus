@@ -91,30 +91,66 @@ def fit_kmeans(X_group, k):
     labels = km.fit_predict(X_group)
     return km.cluster_centers_, labels
 
-def compute_radius_p95(X_group, centers, labels):
-    """Devuelve lista con el radio p95 para cada cluster."""
-    rads = []
+def compute_distance_stats(X_group, centers, labels):
+    """
+    Devuelve diccionario con estadísticas de distancias para cada cluster:
+    {
+      cid: {
+        "p95": float,
+        "p75": float,
+        "mean": float,
+        "std": float,
+        "max": float,
+        "count": int
+      }
+    }
+    """
+    stats = {}
     for cid in range(len(centers)):
         idx = (labels == cid)
         if idx.sum() == 0:
-            rads.append(0.0)
+            stats[cid] = {
+                "p95": 0.0,
+                "p75": 0.0,
+                "mean": 0.0,
+                "std": 0.0,
+                "max": 0.0,
+                "count": 0
+            }
             continue
+        
         # Distancia Euclidiana a su centro
         dists = np.linalg.norm(X_group[idx] - centers[cid], axis=1)
-        rads.append(float(np.percentile(dists, 95)))
-    return rads
+        
+        stats[cid] = {
+            "p95": float(np.percentile(dists, 95)),
+            "p75": float(np.percentile(dists, 75)),
+            "mean": float(np.mean(dists)),
+            "std": float(np.std(dists)),
+            "max": float(np.max(dists)),
+            "count": int(idx.sum())
+        }
+    
+    return stats
 
 # =========================
 # Pipeline principal
 # =========================
 def train_and_build_centroids(training_data):
     """
-    Devuelve una lista de centroides:
+    Devuelve una tupla:
+      (centroids_list, vector_dim, threshold_stats_dict)
+    
+    donde threshold_stats_dict es:
       {
-        "server_tx_id": seq_id,
-        "account_hash": str,
-        "type": "safe_centroid" | "fraud_centroid" | "unknown_centroid",
-        "vector": list[float]
+        "account_hash_1": {
+          "safe_centroid": [
+            {"cluster_id": 0, "p95": 100.5, "mean": 50.2, "std": 15.3, "count": 100},
+            ...
+          ],
+          "fraud_centroid": [...]
+        },
+        ...
       }
     """
     df, X = build_dataframe_and_vectors(training_data)
@@ -129,6 +165,7 @@ def train_and_build_centroids(training_data):
         groups = list(df.groupby(["account_hash"]).groups.items())
 
     centroids = []
+    threshold_stats = {}  # dict para almacenar stats por account_hash
     seq_id = 1
 
     for key, idxs in groups:
@@ -140,35 +177,53 @@ def train_and_build_centroids(training_data):
         # Decide K
         k = choose_k(Xg)
         centers, labels = fit_kmeans(Xg, k)
-        rads = compute_radius_p95(Xg, centers, labels)
+        stats = compute_distance_stats(Xg, centers, labels)
 
         # Etiqueta del cluster
         if SPLIT_BY_TYPE:
             account_hash, tx_type = key  # p.ej. 'safe'/'fraud'
             base_label = f"{tx_type}_centroid"
         else:
-            # Si no separas por tipo, puedes poner 'unknown_centroid'
-            # o determinar la mayoría de 'type' del grupo:
             account_hash = key if isinstance(key, str) else key[0]
             tx_types = df.iloc[idxs]["type"]
             majority = tx_types.mode().iloc[0] if not tx_types.empty else "unknown"
             base_label = f"{majority}_centroid"
 
+        # Inicializar entry para este account si no existe
+        if account_hash not in threshold_stats:
+            threshold_stats[account_hash] = {}
+        if base_label not in threshold_stats[account_hash]:
+            threshold_stats[account_hash][base_label] = []
+
         # Crear registros a insertar en Milvus
         for cid in range(len(centers)):
-            centroids.append({
+            centroid_entry = {
                 "server_tx_id": seq_id,
                 "account_hash": account_hash,
                 "type": base_label,
                 "vector": centers[cid].astype(np.float32).tolist(),
-                # Si más adelante agregas un campo meta JSON en tu colección,
-                # podrías guardar {"radius_p95": rads[cid], "count": int((labels==cid).sum())}
-            })
+            }
+            centroids.append(centroid_entry)
+            
+            # Guardar stats para este cluster
+            cluster_stats = {
+                "cluster_id": cid,
+                "p95": stats[cid]["p95"],
+                "p75": stats[cid]["p75"],
+                "mean": stats[cid]["mean"],
+                "std": stats[cid]["std"],
+                "max": stats[cid]["max"],
+                "count": stats[cid]["count"]
+            }
+            threshold_stats[account_hash][base_label].append(cluster_stats)
+            
             print(f"[GROUP {account_hash} / {base_label}] "
-                  f"cluster={cid} k={len(centers)} size={(labels==cid).sum()} radius_p95={rads[cid]:.4f}")
+                  f"cluster={cid} k={len(centers)} size={(labels==cid).sum()} "
+                  f"p95={stats[cid]['p95']:.2f} mean={stats[cid]['mean']:.2f} "
+                  f"std={stats[cid]['std']:.2f}")
             seq_id += 1
 
-    return centroids, vector_dim
+    return centroids, vector_dim, threshold_stats
 
 # =========================
 # Main
@@ -178,9 +233,14 @@ def main():
 
     print("\n[Paso 1: Cargando y vectorizando]")
     training_data = load_training_data()
-    centroids, vector_dim = train_and_build_centroids(training_data)
+    centroids, vector_dim, threshold_stats = train_and_build_centroids(training_data)
     if not centroids:
         raise RuntimeError("No se generaron centroides.")
+
+    # Guardar threshold_stats en JSON para usar luego en inferencia
+    with open("rba_plus_system/data_test/threshold_stats.json", "w") as f:
+        json.dump(threshold_stats, f, indent=2)
+    print("[INFO] Threshold stats guardados en threshold_stats.json")
 
     print("\n[Paso 2: Conectando y preparando colección Milvus]")
     m.connect_to_milvus()
